@@ -85,7 +85,7 @@ func filterTransactionsByType(transactionList []domain.Transaction) []domain.Tra
 	var filteredTransactionList []domain.Transaction
 
 	for _, transaction := range transactionList {
-		if transaction.Subject == "Payment" || transaction.Subject == "Expense" {
+		if transaction.Type == "Income" || transaction.Type == "Output" {
 			filteredTransactionList = append(filteredTransactionList, transaction)
 		}
 	}

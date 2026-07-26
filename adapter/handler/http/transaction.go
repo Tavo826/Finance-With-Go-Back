@@ -151,6 +151,44 @@ func (th *TransactionHandler) GetTransactionById(ctx *gin.Context) {
 	dto.HandleSuccess(ctx, response)
 }
 
+func (th *TransactionHandler) CreateTransactionExchange(ctx *gin.Context) {
+
+	var req dto.TransactionRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		dto.ValidationError(ctx, err)
+		return
+	}
+
+	if err := th.validate.Struct(req); err != nil {
+		dto.ValidationError(ctx, err)
+		return
+	}
+
+	transaction := domain.Transaction{
+		Amount:           req.Amount,
+		UserId:           req.UserId,
+		OriginId:         &req.OriginId,
+		DestinationId:    &req.DestinationId,
+		Type:             req.Type,
+		Subject:          req.Subject,
+		PersonOrBusiness: req.PersonOrBusiness,
+		Description:      req.Description,
+		CreatedAtString:  req.CreatedAtString,
+		CreatedAt:        time.Now(),
+		UpdatedAt:        time.Now(),
+	}
+
+	_, err := th.service.CreateTransactionExchange(ctx, &transaction)
+	if err != nil {
+		dto.HandleError(ctx, err)
+		return
+	}
+
+	response := dto.NewTransactionResponse(&transaction)
+
+	dto.HandleSuccess(ctx, response)
+}
+
 func (th *TransactionHandler) CreateTransaction(ctx *gin.Context) {
 
 	var req dto.TransactionRequest

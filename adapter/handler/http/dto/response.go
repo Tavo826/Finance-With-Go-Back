@@ -22,6 +22,7 @@ type TransactionResponse struct {
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at,omitempty"`
 	Origin           *OriginResponse `json:"origin"`
+	Destination      *OriginResponse `json:"destination"`
 }
 
 type response struct {
@@ -84,6 +85,17 @@ func NewTransactionResponse(transaction *domain.Transaction) TransactionResponse
 			Total:     transaction.Origin.Total,
 			CreatedAt: transaction.Origin.CreatedAt,
 			UpdatedAt: transaction.Origin.UpdatedAt,
+		}
+	}
+
+	if transaction.Destination != nil {
+		response.Destination = &OriginResponse{
+			ID:        transaction.Destination.ID,
+			UserId:    transaction.Destination.UserId,
+			Name:      transaction.Destination.Name,
+			Total:     transaction.Destination.Total,
+			CreatedAt: transaction.Destination.CreatedAt,
+			UpdatedAt: transaction.Destination.UpdatedAt,
 		}
 	}
 

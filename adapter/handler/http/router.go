@@ -69,6 +69,7 @@ func NewRouter(
 			transaction.GET("/filter_type", transactionHandler.GetTransactionsByType)
 			transaction.GET("/:id", transactionHandler.GetTransactionById)
 			transaction.POST("/", transactionHandler.CreateTransaction)
+			transaction.GET("/exchange", transactionHandler.CreateTransactionExchange)
 			transaction.PUT("/:id", transactionHandler.UpdateTransaction)
 			transaction.DELETE("/:id", transactionHandler.DeleteTransaction)
 		}

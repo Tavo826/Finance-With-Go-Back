@@ -23,6 +23,7 @@ type TransactionService interface {
 	GetTransactionsByType(ctx context.Context, userId string, page, limit uint64, transaction_type string) ([]domain.Transaction, int64, int, error)
 	GetTransactionById(ctx context.Context, id string) (*domain.Transaction, error)
 	CreateTransaction(ctx context.Context, createTransaction *domain.Transaction) (*domain.Transaction, error)
+	CreateTransactionExchange(ctx context.Context, createTransaction *domain.Transaction) (*domain.Transaction, error)
 	UpdateTransaction(ctx context.Context, id string, updatedTransaction *domain.Transaction) (*domain.Transaction, error)
 	UpdateTotalOrigin(ctx context.Context, originId string, transactionType string, amount float64) error
 	DeleteTransaction(ctx context.Context, id string) error

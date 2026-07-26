@@ -113,6 +113,40 @@ func (ts *TransactionService) CreateTransaction(ctx context.Context, transaction
 	return transaction, nil
 }
 
+func (ts *TransactionService) CreateTransactionExchange(ctx context.Context, transaction *domain.Transaction) (*domain.Transaction, error) {
+
+	err := ts.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
+
+		created, err := ts.transactionRepo.CreateTransaction(txCtx, transaction)
+		if err != nil {
+			if err == domain.ErrConflictingData {
+				return err
+			}
+			return domain.ErrInternal
+		}
+		*transaction = *created
+
+		if transaction.DestinationId != nil && *transaction.DestinationId != "" {
+			if err := ts.UpdateTotalOrigin(txCtx, *transaction.DestinationId, "Output", transaction.Amount); err != nil {
+				return err
+			}
+		}
+
+		if transaction.OriginId != nil && *transaction.OriginId != "" {
+			if err := ts.UpdateTotalOrigin(txCtx, *transaction.OriginId, "Income", transaction.Amount); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return transaction, nil
+}
+
 func (ts *TransactionService) UpdateTransaction(ctx context.Context, id string, transaction *domain.Transaction) (*domain.Transaction, error) {
 
 	err := ts.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
