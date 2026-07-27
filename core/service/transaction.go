@@ -127,13 +127,13 @@ func (ts *TransactionService) CreateTransactionExchange(ctx context.Context, tra
 		*transaction = *created
 
 		if transaction.DestinationId != nil && *transaction.DestinationId != "" {
-			if err := ts.UpdateTotalOrigin(txCtx, *transaction.DestinationId, "Output", transaction.Amount); err != nil {
+			if err := ts.UpdateTotalOrigin(txCtx, *transaction.DestinationId, "Income", transaction.Amount); err != nil {
 				return err
 			}
 		}
 
 		if transaction.OriginId != nil && *transaction.OriginId != "" {
-			if err := ts.UpdateTotalOrigin(txCtx, *transaction.OriginId, "Income", transaction.Amount); err != nil {
+			if err := ts.UpdateTotalOrigin(txCtx, *transaction.OriginId, "Output", transaction.Amount); err != nil {
 				return err
 			}
 		}
