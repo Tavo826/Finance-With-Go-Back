@@ -10,10 +10,12 @@ type TransactionRepository interface {
 	GetTransactionsByDate(ctx context.Context, userId string, page, limit uint64, year int, month int) ([]domain.Transaction, int64, int, error)
 	GetTransactionsByType(ctx context.Context, userId string, page, limit uint64, transaction_type string) ([]domain.Transaction, int64, int, error)
 	GetTransactionById(ctx context.Context, id string) (*domain.Transaction, error)
+	GetTransactionsByDebtId(ctx context.Context, debtId string) ([]domain.Transaction, error)
 	CreateTransaction(ctx context.Context, createTransaction *domain.Transaction) (*domain.Transaction, error)
 	UpdateTransaction(ctx context.Context, id string, updatedTransaction *domain.Transaction) (*domain.Transaction, error)
 	DeleteTransaction(ctx context.Context, id string) error
 	DeleteTransactionsByUserId(ctx context.Context, id string) error
+	DeleteTransactionsByDebtId(ctx context.Context, debtId string) error
 }
 
 type TransactionService interface {

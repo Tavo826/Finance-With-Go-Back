@@ -12,6 +12,12 @@ import (
 type mockTransactionRepo struct {
 	getByIdFunc func(ctx context.Context, id string) (*domain.Transaction, error)
 	updateFunc  func(ctx context.Context, id string, tx *domain.Transaction) (*domain.Transaction, error)
+
+	byDebt        []domain.Transaction // transactions returned by GetTransactionsByDebtId
+	created       []domain.Transaction
+	deleted       []string
+	deletedByDebt []string
+	deletedByUser []string
 }
 
 func (m *mockTransactionRepo) GetTransactionsByUserId(ctx context.Context, page, limit uint64, userId string) ([]domain.Transaction, int64, int, error) {
@@ -31,6 +37,7 @@ func (m *mockTransactionRepo) GetTransactionById(ctx context.Context, id string)
 }
 
 func (m *mockTransactionRepo) CreateTransaction(ctx context.Context, tx *domain.Transaction) (*domain.Transaction, error) {
+	m.created = append(m.created, *tx)
 	return tx, nil
 }
 
@@ -39,10 +46,27 @@ func (m *mockTransactionRepo) UpdateTransaction(ctx context.Context, id string, 
 }
 
 func (m *mockTransactionRepo) DeleteTransaction(ctx context.Context, id string) error {
+	m.deleted = append(m.deleted, id)
 	return nil
 }
 
 func (m *mockTransactionRepo) DeleteTransactionsByUserId(ctx context.Context, id string) error {
+	m.deletedByUser = append(m.deletedByUser, id)
+	return nil
+}
+
+func (m *mockTransactionRepo) GetTransactionsByDebtId(ctx context.Context, debtId string) ([]domain.Transaction, error) {
+	var result []domain.Transaction
+	for _, tx := range m.byDebt {
+		if tx.DebtId != nil && *tx.DebtId == debtId {
+			result = append(result, tx)
+		}
+	}
+	return result, nil
+}
+
+func (m *mockTransactionRepo) DeleteTransactionsByDebtId(ctx context.Context, debtId string) error {
+	m.deletedByDebt = append(m.deletedByDebt, debtId)
 	return nil
 }
 
@@ -55,8 +79,9 @@ type originUpdateCall struct {
 
 type mockOriginRepo struct {
 	origins   map[string]*domain.Origin
-	getErr    error
-	updateLog []originUpdateCall
+	getErr        error
+	updateLog     []originUpdateCall
+	deletedByUser []string
 }
 
 func newMockOriginRepo(origins map[string]*domain.Origin) *mockOriginRepo {
@@ -92,6 +117,11 @@ func (m *mockOriginRepo) DeleteOrigin(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *mockOriginRepo) DeleteOriginsByUserId(ctx context.Context, userId string) error {
+	m.deletedByUser = append(m.deletedByUser, userId)
+	return nil
+}
+
 // noopTxManager runs fn directly against the given ctx, without any real
 // transactional guarantees - sufficient for unit tests against in-memory mocks.
 type noopTxManager struct{}
@@ -105,7 +135,7 @@ func (noopTxManager) WithTransaction(ctx context.Context, fn func(ctx context.Co
 func strPtr(s string) *string { return &s }
 
 func newTransactionService(tRepo *mockTransactionRepo, oRepo *mockOriginRepo) *TransactionService {
-	return NewTransactionService(tRepo, oRepo, noopTxManager{})
+	return NewTransactionService(tRepo, oRepo, newMockDebtRepo(nil), noopTxManager{})
 }
 
 // --- UpdateTotalOrigin ---
@@ -277,13 +307,10 @@ func TestUpdateTransaction_OriginChanges(t *testing.T) {
 	}
 }
 
-// TestUpdateTransaction_NilActualOriginId_Panics documents a bug in
-// reconcileOriginBalance: it dereferences actualTransaction.OriginId
-// (line "*actualTransaction.OriginId != *updatedTransaction.OriginId")
-// before the subsequent nil check, so a transaction loaded from storage
-// without an origin (OriginId == nil) crashes UpdateTransaction instead
-// of being handled by the "actual.OriginId == nil" branch below it.
-func TestUpdateTransaction_NilActualOriginId_Panics(t *testing.T) {
+// A stored transaction without origin (OriginId == nil) used to crash
+// reconcileOriginBalance with a nil dereference; now the new origin just gets
+// the full effect of the updated transaction.
+func TestUpdateTransaction_NilActualOriginId(t *testing.T) {
 	actual := &domain.Transaction{OriginId: nil, Type: "Income", Amount: 100}
 	updated := &domain.Transaction{OriginId: strPtr("o1"), Type: "Income", Amount: 100}
 
@@ -298,11 +325,59 @@ func TestUpdateTransaction_NilActualOriginId_Panics(t *testing.T) {
 	}
 	ts := newTransactionService(tRepo, oRepo)
 
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatalf("expected a nil-pointer panic (known bug in reconcileOriginBalance); UpdateTransaction returned normally instead - the bug may have been fixed, update this test")
-		}
-	}()
+	if _, err := ts.UpdateTransaction(context.Background(), "t1", updated); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 
-	ts.UpdateTransaction(context.Background(), "t1", updated)
+	if got := oRepo.origins["o1"].Total; got != 100 {
+		t.Errorf("expected o1 total 100, got %v", got)
+	}
+}
+
+// --- Exchange ---
+
+func TestDeleteTransaction_Exchange_RevertsBothOrigins(t *testing.T) {
+	stored := &domain.Transaction{OriginId: strPtr("o1"), DestinationId: strPtr("o2"), Type: "Exchange", Amount: 40}
+
+	oRepo := newMockOriginRepo(map[string]*domain.Origin{
+		"o1": {ID: "o1", Total: 60},
+		"o2": {ID: "o2", Total: 140},
+	})
+	tRepo := &mockTransactionRepo{
+		getByIdFunc: func(ctx context.Context, id string) (*domain.Transaction, error) { return stored, nil },
+	}
+	ts := newTransactionService(tRepo, oRepo)
+
+	if err := ts.DeleteTransaction(context.Background(), "t1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got := oRepo.origins["o1"].Total; got != 100 {
+		t.Errorf("expected o1 total 100, got %v", got)
+	}
+	if got := oRepo.origins["o2"].Total; got != 100 {
+		t.Errorf("expected o2 total 100, got %v", got)
+	}
+}
+
+// Legacy Debt transactions (no debt_id) never moved the origin, so deleting
+// them must not move it either (it used to subtract the amount).
+func TestDeleteTransaction_LegacyDebt_NoEffect(t *testing.T) {
+	stored := &domain.Transaction{OriginId: strPtr("o1"), Type: "Debt", Subject: "Presté dinero", Amount: 50}
+
+	oRepo := newMockOriginRepo(map[string]*domain.Origin{
+		"o1": {ID: "o1", Total: 100},
+	})
+	tRepo := &mockTransactionRepo{
+		getByIdFunc: func(ctx context.Context, id string) (*domain.Transaction, error) { return stored, nil },
+	}
+	ts := newTransactionService(tRepo, oRepo)
+
+	if err := ts.DeleteTransaction(context.Background(), "t1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got := oRepo.origins["o1"].Total; got != 100 {
+		t.Errorf("expected o1 total 100, got %v", got)
+	}
 }

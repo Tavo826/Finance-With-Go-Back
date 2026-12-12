@@ -11,14 +11,21 @@ type TransactionService struct {
 	transactionRepo port.TransactionRepository
 	originRepo      port.OriginRepository
 	txManager       port.TransactionManager
+	balances        *balanceManager
 }
 
-func NewTransactionService(transactionRepo port.TransactionRepository, originRepo port.OriginRepository, txManager port.TransactionManager) *TransactionService {
+func NewTransactionService(
+	transactionRepo port.TransactionRepository,
+	originRepo port.OriginRepository,
+	debtRepo port.DebtRepository,
+	txManager port.TransactionManager,
+) *TransactionService {
 
 	return &TransactionService{
-		transactionRepo,
-		originRepo,
-		txManager,
+		transactionRepo: transactionRepo,
+		originRepo:      originRepo,
+		txManager:       txManager,
+		balances:        &balanceManager{originRepo: originRepo, debtRepo: debtRepo},
 	}
 }
 
@@ -84,12 +91,49 @@ func (ts *TransactionService) GetTransactionById(ctx context.Context, id string)
 	return transaction, nil
 }
 
-// CreateTransaction inserts the transaction and, if it references an origin,
-// applies its amount to the origin's balance atomically: either both writes
-// commit or neither does.
+// validateTransaction checks the rules that depend on the transaction type.
+func validateTransaction(transaction *domain.Transaction) error {
+
+	if transaction.Amount <= 0 {
+		return domain.ErrInvalidAmount
+	}
+
+	if transaction.Type == domain.TransactionTypeDebt {
+		if !isSet(transaction.DebtId) {
+			return domain.ErrDebtRequired
+		}
+		if transaction.Subject != domain.DebtSubjectOpening && transaction.Subject != domain.DebtSubjectPayment {
+			return domain.ErrInvalidDebtSubject
+		}
+	} else {
+		// only debt transactions can reference a debt
+		transaction.DebtId = nil
+	}
+
+	if transaction.Type != domain.TransactionTypeExchange {
+		// only exchanges have a destination
+		transaction.DestinationId = nil
+	}
+
+	return nil
+}
+
+// CreateTransaction inserts the transaction and applies its effect on the
+// origin(s) and debt (if any) atomically: either all writes commit or none does.
+// A debt payment (type Debt, subject Abono) lowers the debt pending balance and
+// fails with ErrDebtOverpayment if it exceeds it.
 func (ts *TransactionService) CreateTransaction(ctx context.Context, transaction *domain.Transaction) (*domain.Transaction, error) {
 
+	if err := validateTransaction(transaction); err != nil {
+		return nil, err
+	}
+
 	err := ts.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
+
+		effect, err := ts.balances.effectOf(txCtx, transaction)
+		if err != nil {
+			return err
+		}
 
 		created, err := ts.transactionRepo.CreateTransaction(txCtx, transaction)
 		if err != nil {
@@ -100,11 +144,7 @@ func (ts *TransactionService) CreateTransaction(ctx context.Context, transaction
 		}
 		*transaction = *created
 
-		if transaction.OriginId != nil && *transaction.OriginId != "" {
-			return ts.UpdateTotalOrigin(txCtx, *transaction.OriginId, transaction.Type, transaction.Amount)
-		}
-
-		return nil
+		return ts.balances.apply(txCtx, effect)
 	})
 	if err != nil {
 		return nil, err
@@ -113,41 +153,22 @@ func (ts *TransactionService) CreateTransaction(ctx context.Context, transaction
 	return transaction, nil
 }
 
+// CreateTransactionExchange moves money from origin_id to destination_id.
+// It is kept as its own endpoint; the balance rules are the same as CreateTransaction.
 func (ts *TransactionService) CreateTransactionExchange(ctx context.Context, transaction *domain.Transaction) (*domain.Transaction, error) {
 
-	err := ts.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
+	transaction.Type = domain.TransactionTypeExchange
 
-		created, err := ts.transactionRepo.CreateTransaction(txCtx, transaction)
-		if err != nil {
-			if err == domain.ErrConflictingData {
-				return err
-			}
-			return domain.ErrInternal
-		}
-		*transaction = *created
-
-		if transaction.DestinationId != nil && *transaction.DestinationId != "" {
-			if err := ts.UpdateTotalOrigin(txCtx, *transaction.DestinationId, "Income", transaction.Amount); err != nil {
-				return err
-			}
-		}
-
-		if transaction.OriginId != nil && *transaction.OriginId != "" {
-			if err := ts.UpdateTotalOrigin(txCtx, *transaction.OriginId, "Output", transaction.Amount); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return transaction, nil
+	return ts.CreateTransaction(ctx, transaction)
 }
 
+// UpdateTransaction reverts the effect of the stored transaction and applies the
+// effect of the updated one (only the net difference is written), atomically.
 func (ts *TransactionService) UpdateTransaction(ctx context.Context, id string, transaction *domain.Transaction) (*domain.Transaction, error) {
+
+	if err := validateTransaction(transaction); err != nil {
+		return nil, err
+	}
 
 	err := ts.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 
@@ -156,7 +177,7 @@ func (ts *TransactionService) UpdateTransaction(ctx context.Context, id string, 
 			return err
 		}
 
-		if err := ts.reconcileOriginBalance(txCtx, actualTransaction, transaction); err != nil {
+		if err := ts.reconcileBalances(txCtx, actualTransaction, transaction); err != nil {
 			return err
 		}
 
@@ -177,85 +198,26 @@ func (ts *TransactionService) UpdateTransaction(ctx context.Context, id string, 
 		return nil, err
 	}
 
+	transaction.ID = id
+
 	return transaction, nil
 }
 
-// reconcileOriginBalance applies the balance delta on the origin(s) affected
-// by editing a transaction: origin change, type change and/or amount change.
-func (ts *TransactionService) reconcileOriginBalance(ctx context.Context, actualTransaction *domain.Transaction, updatedTransaction *domain.Transaction) error {
+// reconcileBalances applies (effect of updated) - (effect of actual) on the
+// affected origins and debts: origin, destination, debt, type and/or amount changes.
+func (ts *TransactionService) reconcileBalances(ctx context.Context, actualTransaction *domain.Transaction, updatedTransaction *domain.Transaction) error {
 
-	originId := ""
-	transactionType := ""
-	updateOrigin := false
-	amount := float64(0)
-
-	if *actualTransaction.OriginId != *updatedTransaction.OriginId {
-
-		if actualTransaction.OriginId == nil {
-			updateOrigin = true
-			originId = *updatedTransaction.OriginId
-
-			transactionType = updatedTransaction.Type
-			amount = updatedTransaction.Amount
-		} else {
-
-			updateOrigin = true
-
-			originId = *actualTransaction.OriginId
-
-			if actualTransaction.Type == "Income" {
-				transactionType = "Output"
-			} else {
-				transactionType = "Income"
-			}
-
-			amount = actualTransaction.Amount
-
-			if err := ts.UpdateTotalOrigin(ctx, originId, transactionType, amount); err != nil {
-				return err
-			}
-
-			originId = *updatedTransaction.OriginId
-
-			transactionType = updatedTransaction.Type
-			amount = updatedTransaction.Amount
-		}
-
-	} else if *actualTransaction.OriginId == *updatedTransaction.OriginId {
-
-		originId = *updatedTransaction.OriginId
-		transactionType = updatedTransaction.Type
-
-		if actualTransaction.Type != updatedTransaction.Type {
-
-			updateOrigin = true
-			amount = actualTransaction.Amount + updatedTransaction.Amount
-		} else {
-
-			if actualTransaction.Amount != updatedTransaction.Amount {
-
-				updateOrigin = true
-
-				if actualTransaction.Amount > updatedTransaction.Amount {
-					amount = actualTransaction.Amount - updatedTransaction.Amount
-
-					if actualTransaction.Type == "Income" {
-						transactionType = "Output"
-					} else {
-						transactionType = "Income"
-					}
-				} else {
-					amount = updatedTransaction.Amount - actualTransaction.Amount
-				}
-			}
-		}
+	oldEffect, err := ts.balances.effectOf(ctx, actualTransaction)
+	if err != nil {
+		return err
 	}
 
-	if updateOrigin {
-		return ts.UpdateTotalOrigin(ctx, originId, transactionType, amount)
+	newEffect, err := ts.balances.effectOf(ctx, updatedTransaction)
+	if err != nil {
+		return err
 	}
 
-	return nil
+	return ts.balances.apply(ctx, newEffect.minus(oldEffect))
 }
 
 func (ts *TransactionService) UpdateTotalOrigin(ctx context.Context, originId string, transactionType string, amount float64) error {
@@ -271,9 +233,9 @@ func (ts *TransactionService) UpdateTotalOrigin(ctx context.Context, originId st
 		return domain.ErrInternal
 	}
 
-	if transactionType == "Income" {
+	if transactionType == domain.TransactionTypeIncome {
 		origin.Total += amount
-	} else if transactionType == "Output" {
+	} else if transactionType == domain.TransactionTypeOutput {
 		origin.Total -= amount
 	}
 
@@ -285,8 +247,9 @@ func (ts *TransactionService) UpdateTotalOrigin(ctx context.Context, originId st
 	return nil
 }
 
-// DeleteTransaction reverts the transaction's effect on its origin balance
-// (if any) and deletes it atomically: either both writes commit or neither does.
+// DeleteTransaction reverts the transaction's effect on its origin(s) and debt
+// (if any) and deletes it atomically. The opening transaction of a debt cannot
+// be deleted on its own: the debt has to be deleted instead.
 func (ts *TransactionService) DeleteTransaction(ctx context.Context, id string) error {
 
 	return ts.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
@@ -296,16 +259,19 @@ func (ts *TransactionService) DeleteTransaction(ctx context.Context, id string) 
 			return err
 		}
 
-		if transaction.OriginId != nil && *transaction.OriginId != "" {
+		if transaction.Type == domain.TransactionTypeDebt &&
+			isSet(transaction.DebtId) &&
+			transaction.Subject == domain.DebtSubjectOpening {
+			return domain.ErrDebtOpeningDelete
+		}
 
-			revertType := "Output"
-			if transaction.Type == "Output" {
-				revertType = "Income"
-			}
+		effect, err := ts.balances.effectOf(txCtx, transaction)
+		if err != nil {
+			return err
+		}
 
-			if err := ts.UpdateTotalOrigin(txCtx, *transaction.OriginId, revertType, transaction.Amount); err != nil {
-				return err
-			}
+		if err := ts.balances.apply(txCtx, effect.negate()); err != nil {
+			return err
 		}
 
 		return ts.transactionRepo.DeleteTransaction(txCtx, id)

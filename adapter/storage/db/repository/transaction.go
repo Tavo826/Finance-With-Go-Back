@@ -13,11 +13,85 @@ import (
 
 type TransactionRepository struct {
 	db *mongo.Collection
+	// originCollection is the collection joined to fill origin and destination
+	originCollection string
 }
 
 func NewTransactionRepository(db *mongo.Database, config *config.DB) *TransactionRepository {
 	return &TransactionRepository{
-		db.Collection(config.Transactions),
+		db:               db.Collection(config.Transactions),
+		originCollection: config.Origin,
+	}
+}
+
+// joinOriginStages left-joins the origin referenced by idField (a hex string,
+// possibly missing or empty) and stores it as a single object in asField, or
+// null when there is none.
+func (tr *TransactionRepository) joinOriginStages(idField, asField string) []bson.D {
+
+	tempField := asField + "_object_id"
+
+	return []bson.D{
+
+		// id string to ObjectId (null when missing or empty)
+		{{Key: "$addFields", Value: bson.D{
+			{Key: tempField, Value: bson.D{
+				{Key: "$cond", Value: bson.A{
+					bson.D{{Key: "$and", Value: bson.A{
+						bson.D{{Key: "$ifNull", Value: bson.A{"$" + idField, false}}},
+						bson.D{{Key: "$ne", Value: bson.A{"$" + idField, ""}}},
+					}}},
+					bson.D{{Key: "$toObjectId", Value: "$" + idField}},
+					nil,
+				}},
+			}},
+		}}},
+
+		// Left join origins
+		{{Key: "$lookup", Value: bson.D{
+			{Key: "from", Value: tr.originCollection},
+			{Key: "localField", Value: tempField},
+			{Key: "foreignField", Value: "_id"},
+			{Key: "as", Value: asField},
+		}}},
+
+		// Array to object
+		{{Key: "$addFields", Value: bson.D{
+			{Key: asField, Value: bson.D{
+				{Key: "$cond", Value: bson.A{
+					bson.D{{Key: "$gt", Value: bson.A{bson.D{{Key: "$size", Value: "$" + asField}}, 0}}},
+					bson.D{{Key: "$arrayElemAt", Value: bson.A{"$" + asField, 0}}},
+					nil,
+				}},
+			}},
+		}}},
+
+		// Clear temporal field
+		{{Key: "$unset", Value: tempField}},
+	}
+}
+
+// buildPipeline filters with match, joins the origin and the destination (for
+// exchanges) and then appends the given stages (sorting, pagination...).
+func (tr *TransactionRepository) buildPipeline(match any, tail ...bson.D) mongo.Pipeline {
+
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: match}},
+	}
+
+	pipeline = append(pipeline, tr.joinOriginStages("origin_id", "origin")...)
+	pipeline = append(pipeline, tr.joinOriginStages("destination_id", "destination")...)
+	pipeline = append(pipeline, tail...)
+
+	return pipeline
+}
+
+// newestFirstPage orders by creation date DESC and returns the requested page.
+func newestFirstPage(page, limit uint64) []bson.D {
+	return []bson.D{
+		{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}}}},
+		{{Key: "$skip", Value: int64((page - 1) * limit)}},
+		{{Key: "$limit", Value: int64(limit)}},
 	}
 }
 
@@ -27,56 +101,11 @@ func (tr *TransactionRepository) GetTransactionsByUserId(
 	userId string,
 ) ([]domain.Transaction, int64, int, error) {
 
-	pipeline := mongo.Pipeline{
+	userFilter := bson.M{"user_id": userId}
 
-		// Filter by usuario
-		{{Key: "$match", Value: bson.D{{Key: "user_id", Value: userId}}}},
+	pipeline := tr.buildPipeline(userFilter, newestFirstPage(page, limit)...)
 
-		// origin_id to ObjectId
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin_object_id", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$and", Value: bson.A{
-						bson.D{{Key: "$ifNull", Value: bson.A{"$origin_id", false}}},
-						bson.D{{Key: "$ne", Value: bson.A{"$origin_id", ""}}},
-					}}},
-					bson.D{{Key: "$toObjectId", Value: "$origin_id"}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Left join origins
-		{{Key: "$lookup", Value: bson.D{
-			{Key: "from", Value: "origins"},
-			{Key: "localField", Value: "origin_object_id"},
-			{Key: "foreignField", Value: "_id"},
-			{Key: "as", Value: "origin"},
-		}}},
-
-		// Array origin to object
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$gt", Value: bson.A{bson.D{{Key: "$size", Value: "$origin"}}, 0}}},
-					bson.D{{Key: "$arrayElemAt", Value: bson.A{"$origin", 0}}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Clear temporal field
-		{{Key: "$unset", Value: "origin_object_id"}},
-
-		// Order by creation date DESC
-		{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}}}},
-
-		// Pagination
-		{{Key: "$skip", Value: int64((page - 1) * limit)}},
-		{{Key: "$limit", Value: int64(limit)}},
-	}
-
-	return tr.findtransactionUsingPipeline(ctx, pipeline, userId, limit)
+	return tr.findtransactionUsingPipeline(ctx, pipeline, userFilter, limit)
 }
 
 func (tr *TransactionRepository) GetTransactionsByDate(
@@ -87,84 +116,27 @@ func (tr *TransactionRepository) GetTransactionsByDate(
 	month int,
 ) ([]domain.Transaction, int64, int, error) {
 
-	var dateFilter bson.M
+	var startDate, endDate time.Time
 
 	if month == 0 {
-
-		startDate := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
-		endDate := time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
-
-		dateFilter = bson.M{
-			"user_id": userId,
-			"created_at": bson.M{
-				"$gte": startDate,
-				"$lt":  endDate,
-			},
-		}
+		startDate = time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+		endDate = time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
 	} else {
-
-		startDate := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
-		endDate := startDate.AddDate(0, 1, 0)
-
-		dateFilter = bson.M{
-			"user_id": userId,
-			"created_at": bson.M{
-				"$gte": startDate,
-				"$lt":  endDate,
-			},
-		}
+		startDate = time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
+		endDate = startDate.AddDate(0, 1, 0)
 	}
 
-	pipeline := mongo.Pipeline{
-
-		// Filter by user and date
-		{{Key: "$match", Value: dateFilter}},
-
-		// origin_id to ObjectId
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin_object_id", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$and", Value: bson.A{
-						bson.D{{Key: "$ifNull", Value: bson.A{"$origin_id", false}}},
-						bson.D{{Key: "$ne", Value: bson.A{"$origin_id", ""}}},
-					}}},
-					bson.D{{Key: "$toObjectId", Value: "$origin_id"}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Left join origins
-		{{Key: "$lookup", Value: bson.D{
-			{Key: "from", Value: "origins"},
-			{Key: "localField", Value: "origin_object_id"},
-			{Key: "foreignField", Value: "_id"},
-			{Key: "as", Value: "origin"},
-		}}},
-
-		// Array origin to object
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$gt", Value: bson.A{bson.D{{Key: "$size", Value: "$origin"}}, 0}}},
-					bson.D{{Key: "$arrayElemAt", Value: bson.A{"$origin", 0}}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Clear temporal field
-		{{Key: "$unset", Value: "origin_object_id"}},
-
-		// Order by creation date DESC
-		{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}}}},
-
-		// Pagination
-		{{Key: "$skip", Value: int64((page - 1) * limit)}},
-		{{Key: "$limit", Value: int64(limit)}},
+	dateFilter := bson.M{
+		"user_id": userId,
+		"created_at": bson.M{
+			"$gte": startDate,
+			"$lt":  endDate,
+		},
 	}
 
-	return tr.findtransactionUsingPipeline(ctx, pipeline, userId, limit)
+	pipeline := tr.buildPipeline(dateFilter, newestFirstPage(page, limit)...)
+
+	return tr.findtransactionUsingPipeline(ctx, pipeline, dateFilter, limit)
 }
 
 func (tr *TransactionRepository) GetTransactionsByType(
@@ -179,56 +151,9 @@ func (tr *TransactionRepository) GetTransactionsByType(
 		"type":    transaction_type,
 	}
 
-	pipeline := mongo.Pipeline{
+	pipeline := tr.buildPipeline(typeFilter, newestFirstPage(page, limit)...)
 
-		// Filter by user and date
-		{{Key: "$match", Value: typeFilter}},
-
-		// origin_id to ObjectId
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin_object_id", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$and", Value: bson.A{
-						bson.D{{Key: "$ifNull", Value: bson.A{"$origin_id", false}}},
-						bson.D{{Key: "$ne", Value: bson.A{"$origin_id", ""}}},
-					}}},
-					bson.D{{Key: "$toObjectId", Value: "$origin_id"}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Left join origins
-		{{Key: "$lookup", Value: bson.D{
-			{Key: "from", Value: "origins"},
-			{Key: "localField", Value: "origin_object_id"},
-			{Key: "foreignField", Value: "_id"},
-			{Key: "as", Value: "origin"},
-		}}},
-
-		// Array origin to object
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$gt", Value: bson.A{bson.D{{Key: "$size", Value: "$origin"}}, 0}}},
-					bson.D{{Key: "$arrayElemAt", Value: bson.A{"$origin", 0}}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Clear temporal field
-		{{Key: "$unset", Value: "origin_object_id"}},
-
-		// Order by creation date DESC
-		{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}}}},
-
-		// Pagination
-		{{Key: "$skip", Value: int64((page - 1) * limit)}},
-		{{Key: "$limit", Value: int64(limit)}},
-	}
-
-	return tr.findtransactionUsingPipeline(ctx, pipeline, userId, limit)
+	return tr.findtransactionUsingPipeline(ctx, pipeline, typeFilter, limit)
 }
 
 func (tr *TransactionRepository) GetTransactionById(ctx context.Context, id string) (*domain.Transaction, error) {
@@ -239,47 +164,7 @@ func (tr *TransactionRepository) GetTransactionById(ctx context.Context, id stri
 		return nil, err
 	}
 
-	pipeline := mongo.Pipeline{
-
-		// Filter by id
-		{{Key: "$match", Value: bson.D{{Key: "_id", Value: objectId}}}},
-
-		// origin_id to ObjectId
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin_object_id", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$and", Value: bson.A{
-						bson.D{{Key: "$ifNull", Value: bson.A{"$origin_id", false}}},
-						bson.D{{Key: "$ne", Value: bson.A{"$origin_id", ""}}},
-					}}},
-					bson.D{{Key: "$toObjectId", Value: "$origin_id"}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Left join origins
-		{{Key: "$lookup", Value: bson.D{
-			{Key: "from", Value: "origins"},
-			{Key: "localField", Value: "origin_object_id"},
-			{Key: "foreignField", Value: "_id"},
-			{Key: "as", Value: "origin"},
-		}}},
-
-		// Array origin to object
-		{{Key: "$addFields", Value: bson.D{
-			{Key: "origin", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$gt", Value: bson.A{bson.D{{Key: "$size", Value: "$origin"}}, 0}}},
-					bson.D{{Key: "$arrayElemAt", Value: bson.A{"$origin", 0}}},
-					nil,
-				}},
-			}},
-		}}},
-
-		// Clear temporal field
-		{{Key: "$unset", Value: "origin_object_id"}},
-	}
+	pipeline := tr.buildPipeline(bson.M{"_id": objectId})
 
 	cursor, err := tr.db.Aggregate(ctx, pipeline)
 	if err != nil {
@@ -319,7 +204,32 @@ func (tr *TransactionRepository) UpdateTransaction(ctx context.Context, id strin
 		return nil, err
 	}
 
-	update := bson.M{"$set": updatedTransaction}
+	// Optional references that are no longer set must be removed, otherwise a
+	// transaction that stops being a debt/exchange would keep its old link.
+	// Empty references are left out of $set (nil + omitempty) and go to $unset.
+	toSet := *updatedTransaction
+	toSet.ID = ""
+	toSet.Origin = nil
+	toSet.Destination = nil
+
+	unset := bson.M{}
+	if toSet.OriginId == nil || *toSet.OriginId == "" {
+		toSet.OriginId = nil
+		unset["origin_id"] = ""
+	}
+	if toSet.DestinationId == nil || *toSet.DestinationId == "" {
+		toSet.DestinationId = nil
+		unset["destination_id"] = ""
+	}
+	if toSet.DebtId == nil || *toSet.DebtId == "" {
+		toSet.DebtId = nil
+		unset["debt_id"] = ""
+	}
+
+	update := bson.M{"$set": toSet}
+	if len(unset) > 0 {
+		update["$unset"] = unset
+	}
 
 	result, err := tr.db.UpdateOne(ctx, bson.M{"_id": objectId}, update)
 	if err != nil {
@@ -366,16 +276,62 @@ func (tr *TransactionRepository) DeleteTransactionsByUserId(ctx context.Context,
 	return nil
 }
 
+// GetTransactionsByDebtId returns every transaction linked to the debt, most recent
+// first, with its origin joined (same shape as the other listings).
+func (tr *TransactionRepository) GetTransactionsByDebtId(ctx context.Context, debtId string) ([]domain.Transaction, error) {
+
+	transactions := []domain.Transaction{}
+
+	pipeline := tr.buildPipeline(
+		bson.M{"debt_id": debtId},
+		bson.D{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: -1}}}},
+	)
+
+	cursor, err := tr.db.Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, err
+	}
+
+	defer cursor.Close(ctx)
+
+	for cursor.Next(ctx) {
+		var transaction domain.Transaction
+		if err := cursor.Decode(&transaction); err != nil {
+			return nil, err
+		}
+		transactions = append(transactions, transaction)
+	}
+
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+
+	return transactions, nil
+}
+
+func (tr *TransactionRepository) DeleteTransactionsByDebtId(ctx context.Context, debtId string) error {
+
+	_, err := tr.db.DeleteMany(ctx, bson.M{"debt_id": debtId})
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// findtransactionUsingPipeline runs the listing pipeline and counts the documents
+// matching countFilter, which must be the same filter as the pipeline's $match
+// so that totalDocuments and totalPages describe the filtered result.
 func (tr *TransactionRepository) findtransactionUsingPipeline(
 	ctx context.Context,
 	pipeline mongo.Pipeline,
-	userId string,
+	countFilter bson.M,
 	limit uint64,
 ) ([]domain.Transaction, int64, int, error) {
 
 	var transactions []domain.Transaction
 
-	total, err := tr.db.CountDocuments(ctx, bson.M{"user_id": userId})
+	total, err := tr.db.CountDocuments(ctx, countFilter)
 	if err != nil {
 		return nil, 0, 0, err
 	}

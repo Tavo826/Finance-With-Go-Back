@@ -20,6 +20,7 @@ func NewRouter(
 	authHandler AuthHandler,
 	originHandler OriginHandler,
 	reportHandler ReportHandler,
+	debtHandler DebtHandler,
 ) (*Router, error) {
 
 	if config.App.Env == "production" {
@@ -82,6 +83,17 @@ func NewRouter(
 			origin.POST("/", originHandler.CreateOrigin)
 			origin.PUT("/:id", originHandler.UpdateOrigin)
 			origin.DELETE("/:id", originHandler.DeleteOrigin)
+		}
+
+		debt := v1.Group("/debts")
+		debt.Use(middleware.Implement(config.Token))
+		{
+			debt.GET("/", debtHandler.GetDebtsByUserId)
+			debt.GET("/:id", debtHandler.GetDebtById)
+			debt.GET("/:id/transactions", debtHandler.GetDebtTransactions)
+			debt.POST("/", debtHandler.CreateDebt)
+			debt.PUT("/:id", debtHandler.UpdateDebt)
+			debt.DELETE("/:id", debtHandler.DeleteDebt)
 		}
 
 		report := v1.Group("/reports")

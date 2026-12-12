@@ -56,20 +56,25 @@ func initialize() {
 	originService := service.NewOriginService(originRepo)
 	originHandler := ginhttp.NewOriginHandler(originService, validate)
 
+	debtRepo := repository.NewDebtRepository(database, cfg.DB)
+
 	transactionRepo := repository.NewTransactionRepository(database, cfg.DB)
-	transactionService := service.NewTransactionService(transactionRepo, originRepo, txManager)
+	transactionService := service.NewTransactionService(transactionRepo, originRepo, debtRepo, txManager)
 	transactionHandler := ginhttp.NewTransactionHandler(transactionService, validate)
+
+	debtService := service.NewDebtService(debtRepo, transactionRepo, originRepo, txManager)
+	debtHandler := ginhttp.NewDebtHandler(debtService, validate)
 
 	authRepo := repository.NewAuthRepository(database, cfg.DB)
 	imageAdapter := adapter.NewImageAdapter(storage)
-	authService := service.NewAuthService(authRepo, transactionRepo, imageAdapter)
+	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, imageAdapter, txManager)
 	authHandler := ginhttp.NewAuthHandler(authService, validate, cfg.Token)
 
 	mailAdapter := mail.NewMailReportAdapter(cfg.Mail)
-	reportService := service.NewReportService(authService, transactionService, originService, mailAdapter)
+	reportService := service.NewReportService(authService, transactionService, originService, debtService, mailAdapter)
 	reportHandler := ginhttp.NewReportHandler(reportService)
 
-	router, err := ginhttp.NewRouter(cfg, *transactionHandler, *authHandler, *originHandler, *reportHandler)
+	router, err := ginhttp.NewRouter(cfg, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler)
 	if err != nil {
 		slog.Error("error initializing router", "error", err)
 		initErr = err

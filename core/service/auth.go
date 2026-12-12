@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"mime/multipart"
 	"personal-finance/core/domain"
 	"personal-finance/core/port"
@@ -11,14 +12,27 @@ import (
 type AuthService struct {
 	authRepo        port.AuthRepository
 	transactionRepo port.TransactionRepository
+	originRepo      port.OriginRepository
+	debtRepo        port.DebtRepository
 	adapter         port.ImageAdapter
+	txManager       port.TransactionManager
 }
 
-func NewAuthService(authRepo port.AuthRepository, transactionRepo port.TransactionRepository, adapter port.ImageAdapter) *AuthService {
+func NewAuthService(
+	authRepo port.AuthRepository,
+	transactionRepo port.TransactionRepository,
+	originRepo port.OriginRepository,
+	debtRepo port.DebtRepository,
+	adapter port.ImageAdapter,
+	txManager port.TransactionManager,
+) *AuthService {
 	return &AuthService{
-		authRepo,
-		transactionRepo,
-		adapter,
+		authRepo:        authRepo,
+		transactionRepo: transactionRepo,
+		originRepo:      originRepo,
+		debtRepo:        debtRepo,
+		adapter:         adapter,
+		txManager:       txManager,
 	}
 }
 
@@ -112,12 +126,50 @@ func (as *AuthService) VerifyUserEmail(ctx context.Context, email string) (bool,
 	return true, nil
 }
 
+// DeleteUser deletes the user and everything that belongs to it (transactions,
+// debts and origins) in a single atomic unit: either all of it is deleted or nothing is.
+// After the database commit it deletes the profile image from the image storage;
+// that cannot be rolled back with the database, so a failure there is only logged
+// (the account is already gone and the request succeeds).
 func (as *AuthService) DeleteUser(ctx context.Context, id string) error {
 
-	return as.authRepo.DeleteUser(ctx, id)
-}
+	user, err := as.GetUserById(ctx, id)
+	if err != nil {
+		return err
+	}
 
-func (as *AuthService) DeleteTransactionsByUserId(ctx context.Context, id string) error {
+	err = as.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 
-	return as.transactionRepo.DeleteTransactionsByUserId(ctx, id)
+		if err := as.authRepo.DeleteUser(txCtx, id); err != nil {
+			if err == domain.ErrDataNotFound {
+				return err
+			}
+			return domain.ErrInternal
+		}
+
+		if err := as.transactionRepo.DeleteTransactionsByUserId(txCtx, id); err != nil {
+			return domain.ErrInternal
+		}
+
+		if err := as.debtRepo.DeleteDebtsByUserId(txCtx, id); err != nil {
+			return domain.ErrInternal
+		}
+
+		if err := as.originRepo.DeleteOriginsByUserId(txCtx, id); err != nil {
+			return domain.ErrInternal
+		}
+
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	if user.PublicIdImage != "" {
+		if err := as.adapter.DeleteImage(ctx, user.PublicIdImage); err != nil {
+			slog.Error("error deleting profile image of deleted user", "userId", id, "publicId", user.PublicIdImage, "error", err)
+		}
+	}
+
+	return nil
 }

@@ -12,6 +12,9 @@ import (
 type TransactionResponse struct {
 	ID               any             `json:"_id"`
 	UserId           string          `json:"user_id"`
+	OriginId         string          `json:"origin_id,omitempty"`
+	DestinationId    string          `json:"destination_id,omitempty"`
+	DebtId           string          `json:"debt_id,omitempty"`
 	Amount           float64         `json:"amount"`
 	Type             string          `json:"type"`
 	Subject          string          `json:"subject"`
@@ -59,6 +62,12 @@ var errorStatusMap = map[error]int{
 	domain.ErrForbidden:                  http.StatusForbidden,
 	domain.ErrUserAlreadyExists:          http.StatusBadRequest,
 	domain.ErrNoUpdatedData:              http.StatusBadRequest,
+	domain.ErrInvalidDebtDirection:       http.StatusBadRequest,
+	domain.ErrInvalidDebtSubject:         http.StatusBadRequest,
+	domain.ErrDebtRequired:               http.StatusBadRequest,
+	domain.ErrDebtOverpayment:            http.StatusBadRequest,
+	domain.ErrDebtOpeningDelete:          http.StatusBadRequest,
+	domain.ErrInvalidAmount:              http.StatusBadRequest,
 }
 
 func NewTransactionResponse(transaction *domain.Transaction) TransactionResponse {
@@ -75,6 +84,16 @@ func NewTransactionResponse(transaction *domain.Transaction) TransactionResponse
 		CreatedAtString:  transaction.CreatedAtString,
 		CreatedAt:        transaction.CreatedAt,
 		UpdatedAt:        transaction.UpdatedAt,
+	}
+
+	if transaction.OriginId != nil {
+		response.OriginId = *transaction.OriginId
+	}
+	if transaction.DestinationId != nil {
+		response.DestinationId = *transaction.DestinationId
+	}
+	if transaction.DebtId != nil {
+		response.DebtId = *transaction.DebtId
 	}
 
 	if transaction.Origin != nil {

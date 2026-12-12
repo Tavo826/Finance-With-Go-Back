@@ -11,6 +11,7 @@ type OriginRepository interface {
 	CreateOrigin(ctx context.Context, origin *domain.Origin) (*domain.Origin, error)
 	UpdateOrigin(ctx context.Context, id string, updatedOrigin *domain.Origin) (*domain.Origin, error)
 	DeleteOrigin(ctx context.Context, id string) error
+	DeleteOriginsByUserId(ctx context.Context, userId string) error
 }
 
 type OriginService interface {

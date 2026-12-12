@@ -240,14 +240,8 @@ func (ah *AuthHandler) DeleteUser(ctx *gin.Context) {
 		return
 	}
 
-	err := ah.service.DeleteUser(ctx, request.ID)
-	if err != nil {
-		dto.HandleError(ctx, err)
-		return
-	}
-
-	err = ah.service.DeleteTransactionsByUserId(ctx, request.ID)
-	if err != nil {
+	// deletes the user with its transactions, debts and origins, atomically
+	if err := ah.service.DeleteUser(ctx, request.ID); err != nil {
 		dto.HandleError(ctx, err)
 		return
 	}

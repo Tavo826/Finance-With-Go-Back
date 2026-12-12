@@ -28,6 +28,7 @@ type (
 		Transactions string
 		Origin       string
 		Users        string
+		Debts        string
 	}
 
 	ImageCloud struct {
@@ -68,6 +69,7 @@ func New() (*Container, error) {
 		Transactions: os.Getenv("MONGO_COLLECTION_TRANSACTION"),
 		Origin:       os.Getenv("MONGO_COLLECTION_ORIGIN"),
 		Users:        os.Getenv("MONGO_COLLECTION_USER"),
+		Debts:        os.Getenv("MONGO_COLLECTION_DEBT"),
 	}
 
 	imageCloud := &ImageCloud{

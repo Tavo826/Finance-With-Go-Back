@@ -49,20 +49,25 @@ func main() {
 	originService := service.NewOriginService(originRepo)
 	originHandler := http.NewOriginHandler(originService, validate)
 
+	debtRepo := repository.NewDebtRepository(database, config.DB)
+
 	transactionRepo := repository.NewTransactionRepository(database, config.DB)
-	transactionService := service.NewTransactionService(transactionRepo, originRepo, txManager)
+	transactionService := service.NewTransactionService(transactionRepo, originRepo, debtRepo, txManager)
 	transactionHandler := http.NewTransactionHandler(transactionService, validate)
+
+	debtService := service.NewDebtService(debtRepo, transactionRepo, originRepo, txManager)
+	debtHandler := http.NewDebtHandler(debtService, validate)
 
 	authRepo := repository.NewAuthRepository(database, config.DB)
 	imageAdapter := adapter.NewImageAdapter(storage)
-	authService := service.NewAuthService(authRepo, transactionRepo, imageAdapter)
+	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, imageAdapter, txManager)
 	authHandler := http.NewAuthHandler(authService, validate, config.Token)
 
 	mailAdapter := mail.NewMailReportAdapter(config.Mail)
-	reportService := service.NewReportService(authService, transactionService, originService, mailAdapter)
+	reportService := service.NewReportService(authService, transactionService, originService, debtService, mailAdapter)
 	reportHandler := http.NewReportHandler(reportService)
 
-	router, err := http.NewRouter(config, *transactionHandler, *authHandler, *originHandler, *reportHandler)
+	router, err := http.NewRouter(config, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler)
 	if err != nil {
 		slog.Error("Error initializing router", "error", err)
 		os.Exit(1)

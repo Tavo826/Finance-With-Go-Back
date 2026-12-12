@@ -95,7 +95,36 @@ const (
     {{end}}
   </table>
 </div>
-{{end}}`
+{{end}}
+
+<h3 style="text-align: center; margin-top: 40px;">Debts</h3>
+
+<p style="text-align: center;">Debt payments are not counted as income or expenses.</p>
+
+<div style="display: flex; justify-content: center; margin-top: 10px;">
+  <table style="border-collapse: collapse; font-family: Arial, sans-serif; width: 50%; box-shadow: 0 0 10px rgba(0,0,0,0.1);">
+    <tr style="background-color: #f2f2f2;">
+      <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Payments received this month</td>
+      <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PaymentsReceived}}</td>
+    </tr>
+    <tr>
+      <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Payments made this month</td>
+      <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PaymentsMade}}</td>
+    </tr>
+    <tr style="background-color: #f9f9f9;">
+      <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Pending owed to you</td>
+      <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PendingOwedToMe}}</td>
+    </tr>
+    <tr>
+      <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Pending you owe</td>
+      <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PendingIOwe}}</td>
+    </tr>
+    <tr style="background-color: #f9f9f9;">
+      <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Active debts</td>
+      <td style="border: 1px solid #ddd; padding: 12px;">{{.DebtSummary.ActiveDebts}}</td>
+    </tr>
+  </table>
+</div>`
 )
 
 func (ra *MailReportAdapter) SendMail(report domain.Report) error {

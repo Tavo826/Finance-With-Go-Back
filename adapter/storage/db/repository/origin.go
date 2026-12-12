@@ -129,3 +129,13 @@ func (or *OriginRepository) DeleteOrigin(ctx context.Context, id string) error {
 
 	return nil
 }
+
+func (or *OriginRepository) DeleteOriginsByUserId(ctx context.Context, userId string) error {
+
+	_, err := or.db.DeleteMany(ctx, bson.M{"user_id": userId})
+	if err != nil {
+		return err
+	}
+
+	return nil
+}

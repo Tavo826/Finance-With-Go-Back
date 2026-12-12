@@ -13,6 +13,17 @@ type Report struct {
 	NetBalance      float64           `json:"net_balance"`
 	OriginSummary   []OriginSummary   `json:"origin_summary"`
 	CategorySummary []CategorySummary `json:"category_summary"`
+	DebtSummary     DebtSummary       `json:"debt_summary"`
+}
+
+// DebtSummary groups the debt activity of the month and the pending balances.
+// Debt payments are not counted as income or expenses.
+type DebtSummary struct {
+	PaymentsReceived float64 `json:"payments_received"` // payments received this month on debts owed to the user
+	PaymentsMade     float64 `json:"payments_made"`     // payments made this month on debts the user owes
+	PendingOwedToMe  float64 `json:"pending_owed_to_me"`
+	PendingIOwe      float64 `json:"pending_i_owe"`
+	ActiveDebts      int     `json:"active_debts"`
 }
 
 type OriginSummary struct {

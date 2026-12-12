@@ -164,19 +164,7 @@ func (th *TransactionHandler) CreateTransactionExchange(ctx *gin.Context) {
 		return
 	}
 
-	transaction := domain.Transaction{
-		Amount:           req.Amount,
-		UserId:           req.UserId,
-		OriginId:         &req.OriginId,
-		DestinationId:    &req.DestinationId,
-		Type:             req.Type,
-		Subject:          req.Subject,
-		PersonOrBusiness: req.PersonOrBusiness,
-		Description:      req.Description,
-		CreatedAtString:  req.CreatedAtString,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
-	}
+	transaction := newDomainTransaction(req, time.Now())
 
 	_, err := th.service.CreateTransactionExchange(ctx, &transaction)
 	if err != nil {
@@ -202,18 +190,7 @@ func (th *TransactionHandler) CreateTransaction(ctx *gin.Context) {
 		return
 	}
 
-	transaction := domain.Transaction{
-		Amount:           req.Amount,
-		UserId:           req.UserId,
-		OriginId:         &req.OriginId,
-		Type:             req.Type,
-		Subject:          req.Subject,
-		PersonOrBusiness: req.PersonOrBusiness,
-		Description:      req.Description,
-		CreatedAtString:  req.CreatedAtString,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
-	}
+	transaction := newDomainTransaction(req, time.Now())
 
 	_, err := th.service.CreateTransaction(ctx, &transaction)
 	if err != nil {
@@ -241,18 +218,7 @@ func (th *TransactionHandler) UpdateTransaction(ctx *gin.Context) {
 
 	id := ctx.Param("id")
 
-	updatedTransaction := domain.Transaction{
-		Amount:           req.Amount,
-		UserId:           req.UserId,
-		OriginId:         &req.OriginId,
-		Type:             req.Type,
-		Subject:          req.Subject,
-		PersonOrBusiness: req.PersonOrBusiness,
-		Description:      req.Description,
-		CreatedAtString:  req.CreatedAtString,
-		CreatedAt:        req.CreatedAt,
-		UpdatedAt:        time.Now(),
-	}
+	updatedTransaction := newDomainTransaction(req, req.CreatedAt)
 
 	_, err := th.service.UpdateTransaction(ctx, id, &updatedTransaction)
 	if err != nil {
@@ -280,4 +246,32 @@ func (th *TransactionHandler) DeleteTransaction(ctx *gin.Context) {
 	}
 
 	dto.HandleSuccess(ctx, nil)
+}
+
+// newDomainTransaction maps the request to the domain model. Empty optional
+// references (origin, destination, debt) are left as nil.
+func newDomainTransaction(req dto.TransactionRequest, createdAt time.Time) domain.Transaction {
+
+	optional := func(value string) *string {
+		if value == "" {
+			return nil
+		}
+		return &value
+	}
+
+	return domain.Transaction{
+		Amount:           req.Amount,
+		UserId:           req.UserId,
+		OriginId:         optional(req.OriginId),
+		DestinationId:    optional(req.DestinationId),
+		DebtId:           optional(req.DebtId),
+		Type:             req.Type,
+		Subject:          req.Subject,
+		OutputCategory:   req.OutputCategory,
+		PersonOrBusiness: req.PersonOrBusiness,
+		Description:      req.Description,
+		CreatedAtString:  req.CreatedAtString,
+		CreatedAt:        createdAt,
+		UpdatedAt:        time.Now(),
+	}
 }

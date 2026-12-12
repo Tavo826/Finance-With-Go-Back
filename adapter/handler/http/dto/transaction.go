@@ -28,6 +28,7 @@ type TransactionRequest struct {
 	UserId           string    `json:"user_id" bson:"user_id" validate:"required"`
 	OriginId         string    `json:"origin_id" bson:"origin_id"`
 	DestinationId    string    `json:"destination_id" bson:"destination_id"`
+	DebtId           string    `json:"debt_id" bson:"debt_id"`
 	Type             string    `json:"type" validate:"required"`
 	Subject          string    `json:"subject" validate:"required"`
 	OutputCategory   string    `json:"output_category" bson:"output_category"`
