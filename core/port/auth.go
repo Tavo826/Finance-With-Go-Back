@@ -22,6 +22,6 @@ type AuthService interface {
 	UpdateUser(ctx context.Context, id string, updateUser *domain.User) (*domain.User, error)
 	UpdateUserProfileImage(ctx context.Context, file multipart.File, userId string) (*domain.Image, error)
 	DeleteUserProfileImage(ctx context.Context, publicId string) error
-	// DeleteUser deletes the user with all its transactions, debts and origins, atomically.
+	// DeleteUser deletes the user with all its transactions, debts, fixed expenses and origins, atomically.
 	DeleteUser(ctx context.Context, id string) error
 }

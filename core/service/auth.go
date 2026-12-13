@@ -14,6 +14,7 @@ type AuthService struct {
 	transactionRepo port.TransactionRepository
 	originRepo      port.OriginRepository
 	debtRepo        port.DebtRepository
+	fixedRepo       port.FixedExpenseRepository
 	adapter         port.ImageAdapter
 	txManager       port.TransactionManager
 }
@@ -23,6 +24,7 @@ func NewAuthService(
 	transactionRepo port.TransactionRepository,
 	originRepo port.OriginRepository,
 	debtRepo port.DebtRepository,
+	fixedRepo port.FixedExpenseRepository,
 	adapter port.ImageAdapter,
 	txManager port.TransactionManager,
 ) *AuthService {
@@ -31,6 +33,7 @@ func NewAuthService(
 		transactionRepo: transactionRepo,
 		originRepo:      originRepo,
 		debtRepo:        debtRepo,
+		fixedRepo:       fixedRepo,
 		adapter:         adapter,
 		txManager:       txManager,
 	}
@@ -127,7 +130,7 @@ func (as *AuthService) VerifyUserEmail(ctx context.Context, email string) (bool,
 }
 
 // DeleteUser deletes the user and everything that belongs to it (transactions,
-// debts and origins) in a single atomic unit: either all of it is deleted or nothing is.
+// debts, fixed expenses and origins) in a single atomic unit: either all of it is deleted or nothing is.
 // After the database commit it deletes the profile image from the image storage;
 // that cannot be rolled back with the database, so a failure there is only logged
 // (the account is already gone and the request succeeds).
@@ -152,6 +155,10 @@ func (as *AuthService) DeleteUser(ctx context.Context, id string) error {
 		}
 
 		if err := as.debtRepo.DeleteDebtsByUserId(txCtx, id); err != nil {
+			return domain.ErrInternal
+		}
+
+		if err := as.fixedRepo.DeleteFixedExpensesByUserId(txCtx, id); err != nil {
 			return domain.ErrInternal
 		}
 

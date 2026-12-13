@@ -23,12 +23,13 @@ type (
 	}
 
 	DB struct {
-		Connection   string
-		Database     string
-		Transactions string
-		Origin       string
-		Users        string
-		Debts        string
+		Connection    string
+		Database      string
+		Transactions  string
+		Origin        string
+		Users         string
+		Debts         string
+		FixedExpenses string
 	}
 
 	ImageCloud struct {
@@ -70,6 +71,12 @@ func New() (*Container, error) {
 		Origin:       os.Getenv("MONGO_COLLECTION_ORIGIN"),
 		Users:        os.Getenv("MONGO_COLLECTION_USER"),
 		Debts:        os.Getenv("MONGO_COLLECTION_DEBT"),
+	}
+
+	// optional: older deployments do not define it
+	db.FixedExpenses = os.Getenv("MONGO_COLLECTION_FIXED_EXPENSE")
+	if db.FixedExpenses == "" {
+		db.FixedExpenses = "fixed_expenses"
 	}
 
 	imageCloud := &ImageCloud{

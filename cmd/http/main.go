@@ -58,16 +58,20 @@ func main() {
 	debtService := service.NewDebtService(debtRepo, transactionRepo, originRepo, txManager)
 	debtHandler := http.NewDebtHandler(debtService, validate)
 
+	fixedExpenseRepo := repository.NewFixedExpenseRepository(database, config.DB)
+	fixedExpenseService := service.NewFixedExpenseService(fixedExpenseRepo)
+	fixedExpenseHandler := http.NewFixedExpenseHandler(fixedExpenseService, validate)
+
 	authRepo := repository.NewAuthRepository(database, config.DB)
 	imageAdapter := adapter.NewImageAdapter(storage)
-	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, imageAdapter, txManager)
+	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, fixedExpenseRepo, imageAdapter, txManager)
 	authHandler := http.NewAuthHandler(authService, validate, config.Token)
 
 	mailAdapter := mail.NewMailReportAdapter(config.Mail)
 	reportService := service.NewReportService(authService, transactionService, originService, debtService, mailAdapter)
 	reportHandler := http.NewReportHandler(reportService)
 
-	router, err := http.NewRouter(config, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler)
+	router, err := http.NewRouter(config, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler, *fixedExpenseHandler)
 	if err != nil {
 		slog.Error("Error initializing router", "error", err)
 		os.Exit(1)

@@ -65,16 +65,20 @@ func initialize() {
 	debtService := service.NewDebtService(debtRepo, transactionRepo, originRepo, txManager)
 	debtHandler := ginhttp.NewDebtHandler(debtService, validate)
 
+	fixedExpenseRepo := repository.NewFixedExpenseRepository(database, cfg.DB)
+	fixedExpenseService := service.NewFixedExpenseService(fixedExpenseRepo)
+	fixedExpenseHandler := ginhttp.NewFixedExpenseHandler(fixedExpenseService, validate)
+
 	authRepo := repository.NewAuthRepository(database, cfg.DB)
 	imageAdapter := adapter.NewImageAdapter(storage)
-	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, imageAdapter, txManager)
+	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, fixedExpenseRepo, imageAdapter, txManager)
 	authHandler := ginhttp.NewAuthHandler(authService, validate, cfg.Token)
 
 	mailAdapter := mail.NewMailReportAdapter(cfg.Mail)
 	reportService := service.NewReportService(authService, transactionService, originService, debtService, mailAdapter)
 	reportHandler := ginhttp.NewReportHandler(reportService)
 
-	router, err := ginhttp.NewRouter(cfg, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler)
+	router, err := ginhttp.NewRouter(cfg, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler, *fixedExpenseHandler)
 	if err != nil {
 		slog.Error("error initializing router", "error", err)
 		initErr = err

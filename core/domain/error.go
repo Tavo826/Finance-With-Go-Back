@@ -29,4 +29,5 @@ var (
 	ErrDebtOverpayment            = errors.New("payment exceeds the debt pending balance")
 	ErrDebtOpeningDelete          = errors.New("the opening transaction of a debt cannot be deleted, delete the debt instead")
 	ErrInvalidAmount              = errors.New("amount must be greater than zero")
+	ErrInvalidDueDay              = errors.New("due day must be between 1 and 31, or 0 for no day")
 )

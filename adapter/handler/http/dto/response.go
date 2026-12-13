@@ -68,6 +68,7 @@ var errorStatusMap = map[error]int{
 	domain.ErrDebtOverpayment:            http.StatusBadRequest,
 	domain.ErrDebtOpeningDelete:          http.StatusBadRequest,
 	domain.ErrInvalidAmount:              http.StatusBadRequest,
+	domain.ErrInvalidDueDay:              http.StatusBadRequest,
 }
 
 func NewTransactionResponse(transaction *domain.Transaction) TransactionResponse {

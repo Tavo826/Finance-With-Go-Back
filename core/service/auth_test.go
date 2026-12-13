@@ -73,6 +73,7 @@ type authFixture struct {
 	tRepo *mockTransactionRepo
 	oRepo *mockOriginRepo
 	dRepo *mockDebtRepo
+	fRepo *mockFixedExpenseRepo
 	image *mockImageAdapter
 	tm    *recordingTxManager
 	as    *AuthService
@@ -84,14 +85,15 @@ func newAuthFixture(user *domain.User) *authFixture {
 		tRepo: &mockTransactionRepo{},
 		oRepo: newMockOriginRepo(nil),
 		dRepo: newMockDebtRepo(nil),
+		fRepo: newMockFixedExpenseRepo(nil),
 		image: &mockImageAdapter{},
 		tm:    &recordingTxManager{},
 	}
-	f.as = NewAuthService(f.aRepo, f.tRepo, f.oRepo, f.dRepo, f.image, f.tm)
+	f.as = NewAuthService(f.aRepo, f.tRepo, f.oRepo, f.dRepo, f.fRepo, f.image, f.tm)
 	return f
 }
 
-func TestDeleteUser_DeletesTransactionsDebtsAndOrigins(t *testing.T) {
+func TestDeleteUser_DeletesTransactionsDebtsFixedExpensesAndOrigins(t *testing.T) {
 	f := newAuthFixture(&domain.User{ID: "u1"})
 
 	if err := f.as.DeleteUser(context.Background(), "u1"); err != nil {
@@ -102,10 +104,11 @@ func TestDeleteUser_DeletesTransactionsDebtsAndOrigins(t *testing.T) {
 		t.Errorf("expected everything to run in one transaction, got %d calls", f.tm.calls)
 	}
 	for name, deleted := range map[string][]string{
-		"user":         f.aRepo.deleted,
-		"transactions": f.tRepo.deletedByUser,
-		"debts":        f.dRepo.deletedByUser,
-		"origins":      f.oRepo.deletedByUser,
+		"user":          f.aRepo.deleted,
+		"transactions":  f.tRepo.deletedByUser,
+		"debts":         f.dRepo.deletedByUser,
+		"fixedExpenses": f.fRepo.deletedByUser,
+		"origins":       f.oRepo.deletedByUser,
 	} {
 		if len(deleted) != 1 || deleted[0] != "u1" {
 			t.Errorf("expected %s of u1 to be deleted, got %v", name, deleted)

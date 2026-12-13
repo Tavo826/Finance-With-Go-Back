@@ -21,6 +21,7 @@ func NewRouter(
 	originHandler OriginHandler,
 	reportHandler ReportHandler,
 	debtHandler DebtHandler,
+	fixedExpenseHandler FixedExpenseHandler,
 ) (*Router, error) {
 
 	if config.App.Env == "production" {
@@ -94,6 +95,18 @@ func NewRouter(
 			debt.POST("/", debtHandler.CreateDebt)
 			debt.PUT("/:id", debtHandler.UpdateDebt)
 			debt.DELETE("/:id", debtHandler.DeleteDebt)
+		}
+
+		fixedExpense := v1.Group("/fixed-expenses")
+		fixedExpense.Use(middleware.Implement(config.Token))
+		{
+			fixedExpense.GET("/", fixedExpenseHandler.GetFixedExpenses)
+			fixedExpense.GET("/:id", fixedExpenseHandler.GetFixedExpenseById)
+			fixedExpense.POST("/", fixedExpenseHandler.CreateFixedExpense)
+			fixedExpense.POST("/reset", fixedExpenseHandler.ResetFixedExpensesPaid)
+			fixedExpense.PUT("/:id", fixedExpenseHandler.UpdateFixedExpense)
+			fixedExpense.PUT("/:id/paid", fixedExpenseHandler.SetFixedExpensePaid)
+			fixedExpense.DELETE("/:id", fixedExpenseHandler.DeleteFixedExpense)
 		}
 
 		report := v1.Group("/reports")
