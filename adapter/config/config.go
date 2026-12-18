@@ -20,6 +20,7 @@ type (
 		Env            string
 		Port           string
 		AllowedOrigins string
+		FrontendURL    string
 	}
 
 	DB struct {
@@ -62,6 +63,12 @@ func New() (*Container, error) {
 		Env:            os.Getenv("APP_ENV"),
 		Port:           os.Getenv("PORT"),
 		AllowedOrigins: os.Getenv("ALLOWED_ORIGINS"),
+	}
+
+	// optional: base URL of the client, used in the links sent by email
+	app.FrontendURL = os.Getenv("FRONTEND_URL")
+	if app.FrontendURL == "" {
+		app.FrontendURL = "https://tavo826.github.io/Finance-With-Angular-Front"
 	}
 
 	db := &DB{

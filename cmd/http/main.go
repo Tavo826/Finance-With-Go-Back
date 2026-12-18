@@ -67,11 +67,15 @@ func main() {
 	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, fixedExpenseRepo, imageAdapter, txManager)
 	authHandler := http.NewAuthHandler(authService, validate, config.Token)
 
+	passwordResetMail := mail.NewMailPasswordResetAdapter(config.Mail)
+	passwordResetService := service.NewPasswordResetService(authRepo, passwordResetMail, config.App.FrontendURL)
+	passwordResetHandler := http.NewPasswordResetHandler(passwordResetService)
+
 	mailAdapter := mail.NewMailReportAdapter(config.Mail)
 	reportService := service.NewReportService(authService, transactionService, originService, debtService, mailAdapter)
 	reportHandler := http.NewReportHandler(reportService)
 
-	router, err := http.NewRouter(config, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler, *fixedExpenseHandler)
+	router, err := http.NewRouter(config, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler, *fixedExpenseHandler, *passwordResetHandler)
 	if err != nil {
 		slog.Error("Error initializing router", "error", err)
 		os.Exit(1)

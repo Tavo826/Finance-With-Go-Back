@@ -74,11 +74,15 @@ func initialize() {
 	authService := service.NewAuthService(authRepo, transactionRepo, originRepo, debtRepo, fixedExpenseRepo, imageAdapter, txManager)
 	authHandler := ginhttp.NewAuthHandler(authService, validate, cfg.Token)
 
+	passwordResetMail := mail.NewMailPasswordResetAdapter(cfg.Mail)
+	passwordResetService := service.NewPasswordResetService(authRepo, passwordResetMail, cfg.App.FrontendURL)
+	passwordResetHandler := ginhttp.NewPasswordResetHandler(passwordResetService)
+
 	mailAdapter := mail.NewMailReportAdapter(cfg.Mail)
 	reportService := service.NewReportService(authService, transactionService, originService, debtService, mailAdapter)
 	reportHandler := ginhttp.NewReportHandler(reportService)
 
-	router, err := ginhttp.NewRouter(cfg, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler, *fixedExpenseHandler)
+	router, err := ginhttp.NewRouter(cfg, *transactionHandler, *authHandler, *originHandler, *reportHandler, *debtHandler, *fixedExpenseHandler, *passwordResetHandler)
 	if err != nil {
 		slog.Error("error initializing router", "error", err)
 		initErr = err

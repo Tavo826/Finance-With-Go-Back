@@ -22,6 +22,7 @@ func NewRouter(
 	reportHandler ReportHandler,
 	debtHandler DebtHandler,
 	fixedExpenseHandler FixedExpenseHandler,
+	passwordResetHandler PasswordResetHandler,
 ) (*Router, error) {
 
 	if config.App.Env == "production" {
@@ -55,6 +56,8 @@ func NewRouter(
 		{
 			auth.POST("/register", authHandler.Register)
 			auth.POST("/login", authHandler.Login)
+			auth.POST("/forgot-password", passwordResetHandler.ForgotPassword)
+			auth.POST("/reset-password", passwordResetHandler.ResetPassword)
 		}
 		auth.Use(middleware.Implement(config.Token))
 		{

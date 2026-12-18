@@ -68,6 +68,8 @@ var errorStatusMap = map[error]int{
 	domain.ErrDebtOverpayment:            http.StatusBadRequest,
 	domain.ErrDebtOpeningDelete:          http.StatusBadRequest,
 	domain.ErrInvalidAmount:              http.StatusBadRequest,
+	domain.ErrInvalidResetToken:          http.StatusBadRequest, // not 401: the client logs out on 401
+	domain.ErrInvalidPassword:            http.StatusBadRequest,
 	domain.ErrInvalidDueDay:              http.StatusBadRequest,
 }
 

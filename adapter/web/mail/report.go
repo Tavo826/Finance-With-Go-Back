@@ -1,14 +1,10 @@
 package mail
 
 import (
-	"crypto/tls"
 	"html/template"
-	"log"
 	"personal-finance/adapter/config"
 	"personal-finance/core/domain"
-	"strconv"
 
-	"github.com/wneessen/go-mail"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -129,8 +125,6 @@ const (
 
 func (ra *MailReportAdapter) SendMail(report domain.Report) error {
 
-	message := mail.NewMsg()
-
 	htmlTpl, err := template.New("htmltpl").Funcs(template.FuncMap{
 		"formatMoney": formatMoney,
 	}).Parse(htmlBodyTemplate)
@@ -138,41 +132,5 @@ func (ra *MailReportAdapter) SendMail(report domain.Report) error {
 		return err
 	}
 
-	if err := message.EnvelopeFrom(ra.config.Username); err != nil {
-		return err
-	}
-	if err := message.FromFormat("Personal finance", ra.config.Username); err != nil {
-		return err
-	}
-	if err := message.AddToFormat(report.Username, report.UserEmail); err != nil {
-		log.Print("Error con el correo: ", err)
-		return err
-	}
-
-	message.Subject("¡Toc-toc! Your personal finance summary is here")
-	if err := message.AddAlternativeHTMLTemplate(htmlTpl, report); err != nil {
-		return err
-	}
-
-	port, err := strconv.Atoi(ra.config.Port)
-	if err != nil {
-		return err
-	}
-
-	client, err := mail.NewClient(
-		ra.config.Host,
-		mail.WithPort(port),
-		mail.WithSMTPAuth(mail.SMTPAuthPlain),
-		mail.WithTLSConfig(&tls.Config{ServerName: ra.config.Host}),
-		mail.WithUsername(ra.config.Username),
-		mail.WithPassword(ra.config.Password))
-	if err != nil {
-		return err
-	}
-
-	if err := client.DialAndSend(message); err != nil {
-		return err
-	}
-
-	return nil
+	return sendHTML(ra.config, report.Username, report.UserEmail, "¡Toc-toc! Your personal finance summary is here", htmlTpl, report)
 }
