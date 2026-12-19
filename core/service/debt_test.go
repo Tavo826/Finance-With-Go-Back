@@ -295,6 +295,97 @@ func TestDeleteOpeningTransaction_Fails(t *testing.T) {
 	}
 }
 
+// --- increases (Aumento) through TransactionService ---
+
+func increase(debtId, originId string, amount float64) *domain.Transaction {
+	tx := payment(debtId, originId, amount)
+	tx.Subject = domain.DebtSubjectIncrease
+	if originId == "" {
+		tx.OriginId = nil
+	}
+	return tx
+}
+
+func TestIncrease_WithoutOrigin_RaisesBalanceOnly(t *testing.T) {
+	oRepo := newMockOriginRepo(map[string]*domain.Origin{"o1": {ID: "o1", Total: 500}})
+	dRepo := newMockDebtRepo(map[string]*domain.Debt{
+		"d1": {ID: "d1", UserId: "u1", Direction: domain.DebtDirectionBorrowed, InitialAmount: 200, Balance: 150, Status: domain.DebtStatusActive},
+	})
+	ts, _ := newServices(&mockTransactionRepo{}, oRepo, dRepo)
+
+	if _, err := ts.CreateTransaction(context.Background(), increase("d1", "", 80)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got := dRepo.debts["d1"]; got.Balance != 230 || got.InitialAmount != 200 {
+		t.Errorf("expected balance 230 and initial amount 200, got %+v", got)
+	}
+	if got := oRepo.origins["o1"].Total; got != 500 {
+		t.Errorf("expected origin total 500, got %v", got)
+	}
+}
+
+func TestIncrease_WithOrigin_MovesMoneyByDirection(t *testing.T) {
+	cases := map[string]float64{
+		domain.DebtDirectionBorrowed: 580, // the user receives more money
+		domain.DebtDirectionLent:     420, // the user lends more money
+	}
+	for direction, expected := range cases {
+		oRepo := newMockOriginRepo(map[string]*domain.Origin{"o1": {ID: "o1", Total: 500}})
+		dRepo := newMockDebtRepo(map[string]*domain.Debt{
+			"d1": {ID: "d1", UserId: "u1", Direction: direction, InitialAmount: 200, Balance: 200, Status: domain.DebtStatusActive},
+		})
+		ts, _ := newServices(&mockTransactionRepo{}, oRepo, dRepo)
+
+		if _, err := ts.CreateTransaction(context.Background(), increase("d1", "o1", 80)); err != nil {
+			t.Fatalf("%s: unexpected error: %v", direction, err)
+		}
+		if got := oRepo.origins["o1"].Total; got != expected {
+			t.Errorf("%s: expected origin total %v, got %v", direction, expected, got)
+		}
+		if got := dRepo.debts["d1"].Balance; got != 280 {
+			t.Errorf("%s: expected balance 280, got %v", direction, got)
+		}
+	}
+}
+
+func TestIncrease_ReopensPaidDebt(t *testing.T) {
+	dRepo := newMockDebtRepo(map[string]*domain.Debt{
+		"d1": {ID: "d1", UserId: "u1", Direction: domain.DebtDirectionBorrowed, InitialAmount: 200, Balance: 0, Status: domain.DebtStatusPaid},
+	})
+	ts, _ := newServices(&mockTransactionRepo{}, newMockOriginRepo(nil), dRepo)
+
+	if _, err := ts.CreateTransaction(context.Background(), increase("d1", "", 60)); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := dRepo.debts["d1"]; got.Balance != 60 || got.Status != domain.DebtStatusActive {
+		t.Errorf("expected active debt with balance 60, got %+v", got)
+	}
+}
+
+func TestDeleteIncrease_RevertsBalance_UnlessAlreadyPaid(t *testing.T) {
+	stored := increase("d1", "", 80)
+	tRepo := &mockTransactionRepo{
+		getByIdFunc: func(ctx context.Context, id string) (*domain.Transaction, error) { return stored, nil },
+	}
+	dRepo := newMockDebtRepo(map[string]*domain.Debt{
+		"d1": {ID: "d1", UserId: "u1", Direction: domain.DebtDirectionBorrowed, InitialAmount: 200, Balance: 130, Status: domain.DebtStatusActive},
+	})
+	ts, _ := newServices(tRepo, newMockOriginRepo(nil), dRepo)
+
+	if err := ts.DeleteTransaction(context.Background(), "t1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := dRepo.debts["d1"].Balance; got != 50 {
+		t.Errorf("expected balance 50, got %v", got)
+	}
+
+	// only 50 pending: part of the 80 was already paid, so it cannot be removed
+	if err := ts.DeleteTransaction(context.Background(), "t1"); err != domain.ErrDebtOverpayment {
+		t.Errorf("expected ErrDebtOverpayment, got %v", err)
+	}
+}
+
 // --- DeleteDebt ---
 
 func TestDeleteDebt_RevertsOriginsOfAllItsTransactions(t *testing.T) {
@@ -345,5 +436,39 @@ func TestCalculateDebtSummary(t *testing.T) {
 	}
 	if summary.PendingOwedToMe != 180 || summary.PendingIOwe != 50 || summary.ActiveDebts != 2 {
 		t.Errorf("unexpected pending balances: %+v", summary)
+	}
+}
+
+func TestReport_PurchasesOnDebtAreExpenses(t *testing.T) {
+	debts := []domain.Debt{
+		{ID: "card", Direction: domain.DebtDirectionBorrowed, Balance: 100, Status: domain.DebtStatusActive},
+		{ID: "friend", Direction: domain.DebtDirectionLent, Balance: 100, Status: domain.DebtStatusActive},
+	}
+	purchase := increase("card", "", 80)
+	purchase.OutputCategory = "Ni urgente ni importante"
+
+	transactions := []domain.Transaction{
+		{Type: domain.TransactionTypeIncome, Amount: 1000},
+		{Type: domain.TransactionTypeOutput, Amount: 50, OutputCategory: "Ni urgente ni importante"},
+		*purchase,
+		*increase("card", "o1", 300),  // cash loan: enters an origin, not an expense
+		*increase("friend", "", 200),  // money lent, not an expense
+		*payment("card", "o1", 70),    // paying the card does not count the purchase twice
+	}
+
+	filtered := filterTransactionsByType(transactions, debts)
+	income, expenses := calculateIncomeAndExpenses(filtered)
+	if income != 1000 || expenses != 130 {
+		t.Errorf("expected income 1000 and expenses 130, got %v and %v", income, expenses)
+	}
+
+	categories := calculateCategorySummary(filtered)
+	if len(categories) != 1 || categories[0].TotalExpenses != 130 || categories[0].Count != 2 {
+		t.Errorf("unexpected categories: %+v", categories)
+	}
+
+	summary := calculateDebtSummary(transactions, debts)
+	if summary.PurchasesOnDebt != 80 || summary.PaymentsMade != 70 {
+		t.Errorf("unexpected debt summary: %+v", summary)
 	}
 }

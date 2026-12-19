@@ -102,7 +102,7 @@ func validateTransaction(transaction *domain.Transaction) error {
 		if !isSet(transaction.DebtId) {
 			return domain.ErrDebtRequired
 		}
-		if transaction.Subject != domain.DebtSubjectOpening && transaction.Subject != domain.DebtSubjectPayment {
+		if !domain.IsValidDebtSubject(transaction.Subject) {
 			return domain.ErrInvalidDebtSubject
 		}
 	} else {
@@ -121,7 +121,8 @@ func validateTransaction(transaction *domain.Transaction) error {
 // CreateTransaction inserts the transaction and applies its effect on the
 // origin(s) and debt (if any) atomically: either all writes commit or none does.
 // A debt payment (type Debt, subject Abono) lowers the debt pending balance and
-// fails with ErrDebtOverpayment if it exceeds it.
+// fails with ErrDebtOverpayment if it exceeds it. A debt increase (subject Aumento)
+// raises it and reopens the debt if it was paid.
 func (ts *TransactionService) CreateTransaction(ctx context.Context, transaction *domain.Transaction) (*domain.Transaction, error) {
 
 	if err := validateTransaction(transaction); err != nil {

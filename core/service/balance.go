@@ -71,7 +71,10 @@ func roundMoney(amount float64) float64 {
 //	             Préstamo, Borrowed: origin +amount | debt balance and initial amount +amount
 //	             Abono, Lent:        origin +amount | debt balance -amount
 //	             Abono, Borrowed:    origin -amount | debt balance -amount
+//	             Aumento, Lent:      origin -amount | debt balance +amount
+//	             Aumento, Borrowed:  origin +amount | debt balance +amount
 //
+// The origin is optional: a credit card purchase is an increase without origin.
 // Legacy Debt transactions without debt_id have no effect.
 func (bm *balanceManager) effectOf(ctx context.Context, tx *domain.Transaction) (balanceEffect, error) {
 
@@ -115,13 +118,15 @@ func (bm *balanceManager) effectOf(ctx context.Context, tx *domain.Transaction) 
 		var moneyIn float64
 
 		switch tx.Subject {
-		case domain.DebtSubjectOpening:
+		case domain.DebtSubjectOpening, domain.DebtSubjectIncrease:
 			moneyIn = 1
 			if debt.Direction == domain.DebtDirectionLent {
 				moneyIn = -1
 			}
 			effect.debts[debt.ID] += amount
-			effect.initials[debt.ID] += amount
+			if tx.Subject == domain.DebtSubjectOpening {
+				effect.initials[debt.ID] += amount
+			}
 
 		case domain.DebtSubjectPayment:
 			moneyIn = -1

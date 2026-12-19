@@ -95,7 +95,7 @@ const (
 
 <h3 style="text-align: center; margin-top: 40px;">Debts</h3>
 
-<p style="text-align: center;">Debt payments are not counted as income or expenses.</p>
+<p style="text-align: center;">Debt payments are not counted as income or expenses. Credit purchases are already included in the total expenses.</p>
 
 <div style="display: flex; justify-content: center; margin-top: 10px;">
   <table style="border-collapse: collapse; font-family: Arial, sans-serif; width: 50%; box-shadow: 0 0 10px rgba(0,0,0,0.1);">
@@ -108,14 +108,18 @@ const (
       <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PaymentsMade}}</td>
     </tr>
     <tr style="background-color: #f9f9f9;">
+      <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Credit purchases this month</td>
+      <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PurchasesOnDebt}}</td>
+    </tr>
+    <tr>
       <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Pending owed to you</td>
       <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PendingOwedToMe}}</td>
     </tr>
-    <tr>
+    <tr style="background-color: #f9f9f9;">
       <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Pending you owe</td>
       <td style="border: 1px solid #ddd; padding: 12px;">{{formatMoney .DebtSummary.PendingIOwe}}</td>
     </tr>
-    <tr style="background-color: #f9f9f9;">
+    <tr>
       <td style="border: 1px solid #ddd; padding: 12px; font-weight: bold;">Active debts</td>
       <td style="border: 1px solid #ddd; padding: 12px;">{{.DebtSummary.ActiveDebts}}</td>
     </tr>

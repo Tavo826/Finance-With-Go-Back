@@ -73,17 +73,16 @@ func (rs *ReportService) GenerateMonthlyReport(ctx context.Context, userId strin
 		}
 	}
 
-	filteredTransactions := filterTransactionsByType(transactionList)
-
-	report.TotalIncome, report.TotalExpenses = calculateIncomeAndExpenses(filteredTransactions)
-	report.OriginSummary = calculateOriginSummary(filteredTransactions, origins)
-	report.CategorySummary = calculateCategorySummary(filteredTransactions)
-
 	debts, err := rs.debtService.GetDebtsByUserId(ctx, user.ID, "")
 	if err != nil {
 		return err
 	}
 
+	filteredTransactions := filterTransactionsByType(transactionList, debts)
+
+	report.TotalIncome, report.TotalExpenses = calculateIncomeAndExpenses(filteredTransactions)
+	report.OriginSummary = calculateOriginSummary(filteredTransactions, origins)
+	report.CategorySummary = calculateCategorySummary(filteredTransactions)
 	report.DebtSummary = calculateDebtSummary(transactionList, debts)
 
 	return rs.mailAdapter.SendMail(report)
@@ -101,12 +100,39 @@ func previousMonth(now time.Time) (time.Month, int) {
 	return previous.Month(), previous.Year()
 }
 
-func filterTransactionsByType(transactionList []domain.Transaction) []domain.Transaction {
+// debtDirections maps every debt id to its direction.
+func debtDirections(debts []domain.Debt) map[string]string {
 
+	directionById := make(map[string]string, len(debts))
+
+	for _, debt := range debts {
+		directionById[debt.ID] = debt.Direction
+	}
+
+	return directionById
+}
+
+// isPurchaseOnDebt reports whether the transaction is a purchase made on debt
+// (e.g. with a credit card): an increase, without origin, of a debt the user owes.
+// With an origin it is borrowed money that entered an account, not an expense.
+func isPurchaseOnDebt(transaction domain.Transaction, directionById map[string]string) bool {
+
+	return transaction.Type == domain.TransactionTypeDebt &&
+		transaction.Subject == domain.DebtSubjectIncrease &&
+		!isSet(transaction.OriginId) &&
+		isSet(transaction.DebtId) &&
+		directionById[*transaction.DebtId] == domain.DebtDirectionBorrowed
+}
+
+// filterTransactionsByType keeps what counts as income or expense: Income, Output
+// and the purchases made on debt.
+func filterTransactionsByType(transactionList []domain.Transaction, debts []domain.Debt) []domain.Transaction {
+
+	directionById := debtDirections(debts)
 	var filteredTransactionList []domain.Transaction
 
 	for _, transaction := range transactionList {
-		if transaction.Type == "Income" || transaction.Type == "Output" {
+		if transaction.Type == "Income" || transaction.Type == "Output" || isPurchaseOnDebt(transaction, directionById) {
 			filteredTransactionList = append(filteredTransactionList, transaction)
 		}
 	}
@@ -214,16 +240,15 @@ func calculateCategorySummary(transactions []domain.Transaction) []domain.Catego
 	return categorySummaryList
 }
 
-// calculateDebtSummary sums the debt payments of the month (by direction) and
-// the pending balances of the active debts. Payments are not income or expenses.
+// calculateDebtSummary sums the debt payments of the month (by direction), the
+// purchases made on debt and the pending balances of the active debts. Payments
+// are not income or expenses; the purchases are already part of the expenses.
 func calculateDebtSummary(transactions []domain.Transaction, debts []domain.Debt) domain.DebtSummary {
 
 	var summary domain.DebtSummary
-	directionById := make(map[string]string)
+	directionById := debtDirections(debts)
 
 	for _, debt := range debts {
-		directionById[debt.ID] = debt.Direction
-
 		if debt.Status != domain.DebtStatusActive {
 			continue
 		}
@@ -238,6 +263,11 @@ func calculateDebtSummary(transactions []domain.Transaction, debts []domain.Debt
 	}
 
 	for _, transaction := range transactions {
+
+		if isPurchaseOnDebt(transaction, directionById) {
+			summary.PurchasesOnDebt += transaction.Amount
+			continue
+		}
 
 		if transaction.Type != domain.TransactionTypeDebt ||
 			transaction.Subject != domain.DebtSubjectPayment ||
